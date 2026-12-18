@@ -1,0 +1,775 @@
+// AI Company OS — Milestone A schema.
+// Conventions (spec §5): UUID ids, UTC timestamptz, money as INT minor units + currency,
+// every tenant-scoped row carries company_id, immutable versions for policy/agent config.
+// Office/asset/character tables arrive in Milestone B migrations.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum MembershipRole {
+  OWNER
+  VIEWER
+}
+
+enum ControlState {
+  RUNNING
+  STOPPING
+  STOPPED
+}
+
+enum AgentStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum ExecutionStatus {
+  IDLE
+  QUEUED
+  RUNNING
+  WAITING_HUMAN
+  WAITING_QUOTA
+  WAITING_RUNTIME
+  ERROR
+}
+
+enum AutonomyMode {
+  AUTONOMOUS
+  MANUAL
+}
+
+enum CapabilityStatus {
+  UNKNOWN
+  AVAILABLE
+  UNAVAILABLE
+}
+
+enum TaskState {
+  CREATED
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  BLOCKED_DEPENDENCY
+  WAITING_HUMAN
+  WAITING_QUOTA
+  WAITING_RUNTIME
+  WAITING_APPROVAL
+  CANCEL_REQUESTED
+  CANCELLED
+}
+
+enum TaskSideEffect {
+  NONE
+  EXTERNAL
+}
+
+enum AttemptStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  ABANDONED
+  DEFERRED
+}
+
+enum HumanTaskKind {
+  APPROVAL
+  MANUAL
+}
+
+enum HumanTaskStatus {
+  OPEN
+  APPROVED
+  REJECTED
+  COMPLETED
+  EXPIRED
+  CANCELLED
+}
+
+enum BudgetScope {
+  COMPANY
+  DEPARTMENT
+  AGENT
+}
+
+enum BudgetStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum ReservationStatus {
+  ACTIVE
+  SETTLED
+  RELEASED
+  UNRESOLVED
+}
+
+enum ToolRisk {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum ApprovalClass {
+  NONE
+  OWNER_APPROVAL
+  FORBIDDEN
+}
+
+enum CatchupPolicy {
+  SKIP
+  ONE
+}
+
+enum ActorType {
+  USER
+  AGENT
+  SYSTEM
+}
+
+enum AuditOutcome {
+  SUCCESS
+  DENIED
+  FAILED
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  email        String       @unique
+  authSubject  String?      @unique @map("auth_subject")
+  passwordHash String?      @map("password_hash")
+  status       UserStatus   @default(ACTIVE)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  memberships  Membership[]
+  sessions     Session[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Company {
+  id                    String       @id @default(uuid()) @db.Uuid
+  ownerId               String       @map("owner_id") @db.Uuid
+  name                  String
+  timezone              String       @default("Asia/Bangkok")
+  status                String       @default("ACTIVE")
+  isDemo                Boolean      @default(false) @map("is_demo")
+  controlState          ControlState @default(RUNNING) @map("control_state")
+  controlReason         String?      @map("control_reason")
+  controlChangedAt      DateTime?    @map("control_changed_at") @db.Timestamptz(3)
+  eventSeq              Int          @default(0) @map("event_seq")
+  activePolicyVersionId String?      @map("active_policy_version_id") @db.Uuid
+  activeLayoutId        String?      @map("active_layout_id") @db.Uuid
+  createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  memberships Membership[]
+  policies    CompanyPolicy[]
+  departments Department[]
+  agents      Agent[]
+
+  @@map("companies")
+}
+
+model Membership {
+  companyId String         @map("company_id") @db.Uuid
+  userId    String         @map("user_id") @db.Uuid
+  role      MembershipRole
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([companyId, userId])
+  @@map("memberships")
+}
+
+/// Immutable policy versions; companies.active_policy_version_id points at the live one.
+model CompanyPolicy {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  version   Int
+  config    Json
+  note      String   @default("")
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, version])
+  @@map("company_policies")
+}
+
+model Department {
+  id         String    @id @default(uuid()) @db.Uuid
+  companyId  String    @map("company_id") @db.Uuid
+  name       String
+  parentId   String?   @map("parent_id") @db.Uuid
+  leadAgentId String?  @map("lead_agent_id") @db.Uuid
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  agents     Agent[]
+
+  @@unique([companyId, name])
+  @@map("departments")
+}
+
+model Agent {
+  id               String          @id @default(uuid()) @db.Uuid
+  companyId        String          @map("company_id") @db.Uuid
+  name             String
+  role             String
+  departmentId     String?         @map("department_id") @db.Uuid
+  managerAgentId   String?         @map("manager_agent_id") @db.Uuid
+  status           AgentStatus     @default(DRAFT)
+  executionStatus  ExecutionStatus @default(IDLE) @map("execution_status")
+  autonomyMode     AutonomyMode    @default(AUTONOMOUS) @map("autonomy_mode")
+  runtimeProfileId String?         @map("runtime_profile_id") @db.Uuid
+  currentVersionId String?         @map("current_version_id") @db.Uuid
+  maxConcurrency   Int             @default(1) @map("max_concurrency")
+  /// Workstation id inside the company's published office layout (one agent per workstation).
+  workstationId    String?         @map("workstation_id")
+  /// Pinned character asset version (avatar). Null = generated placeholder.
+  characterVersionId String?       @map("character_version_id") @db.Uuid
+  /// Optimistic concurrency token for edits.
+  version          Int             @default(0)
+  archivedAt       DateTime?       @map("archived_at") @db.Timestamptz(3)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  department     Department?     @relation(fields: [departmentId], references: [id])
+  runtimeProfile RuntimeProfile? @relation(fields: [runtimeProfileId], references: [id])
+  character      AssetVersion?   @relation(fields: [characterVersionId], references: [id])
+  versions       AgentVersion[]
+  toolGrants     AgentToolGrant[]
+  skills         AgentSkill[]
+
+  @@index([companyId, status])
+  @@map("agents")
+}
+
+/// Immutable snapshot of an agent's configuration. Edits create a new version.
+model AgentVersion {
+  id              String   @id @default(uuid()) @db.Uuid
+  agentId         String   @map("agent_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  version         Int
+  description     String   @default("")
+  prompt          String   @default("")
+  goals           Json     @default("[]")
+  kpis            Json     @default("[]")
+  modelPreference String?  @map("model_preference")
+  memoryScope     String   @default("AGENT") @map("memory_scope")
+  maxTurns        Int      @default(10) @map("max_turns")
+  timeoutMs       Int      @default(120000) @map("timeout_ms")
+  perTaskCapMinor Int?     @map("per_task_cap_minor")
+  createdBy       String   @map("created_by")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, version])
+  @@map("agent_versions")
+}
+
+model RuntimeProfile {
+  id               String           @id @default(uuid()) @db.Uuid
+  companyId        String           @map("company_id") @db.Uuid
+  name             String
+  adapterType      String           @map("adapter_type")
+  model            String
+  /// Reference into the secret store. Never a secret value.
+  credentialRef    String?          @map("credential_ref")
+  quotaMode        String           @default("NONE") @map("quota_mode")
+  maxTurns         Int              @default(10) @map("max_turns")
+  timeoutMs        Int              @default(120000) @map("timeout_ms")
+  concurrency      Int              @default(1)
+  inputTokenCap    Int              @default(20000) @map("input_token_cap")
+  outputTokenCap   Int              @default(4000) @map("output_token_cap")
+  pricing          Json?
+  config           Json             @default("{}")
+  capabilityStatus CapabilityStatus @default(UNKNOWN) @map("capability_status")
+  capabilities     Json?
+  capabilityNote   String?          @map("capability_note")
+  lastProbeAt      DateTime?        @map("last_probe_at") @db.Timestamptz(3)
+  quotaResetAt     DateTime?        @map("quota_reset_at") @db.Timestamptz(3)
+  archivedAt       DateTime?        @map("archived_at") @db.Timestamptz(3)
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  agents           Agent[]
+
+  @@unique([companyId, name])
+  @@map("runtime_profiles")
+}
+
+model Skill {
+  id        String         @id @default(uuid()) @db.Uuid
+  companyId String         @map("company_id") @db.Uuid
+  key       String
+  name      String
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  versions  SkillVersion[]
+
+  @@unique([companyId, key])
+  @@map("skills")
+}
+
+model SkillVersion {
+  id               String       @id @default(uuid()) @db.Uuid
+  skillId          String       @map("skill_id") @db.Uuid
+  companyId        String       @map("company_id") @db.Uuid
+  version          Int
+  instructions     String
+  outputSchema     String?      @map("output_schema")
+  toolRequirements Json         @default("[]") @map("tool_requirements")
+  createdBy        String       @map("created_by")
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  skill            Skill        @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  agents           AgentSkill[]
+
+  @@unique([skillId, version])
+  @@map("skill_versions")
+}
+
+model AgentSkill {
+  agentId        String       @map("agent_id") @db.Uuid
+  skillVersionId String       @map("skill_version_id") @db.Uuid
+  companyId      String       @map("company_id") @db.Uuid
+  agent          Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  skillVersion   SkillVersion @relation(fields: [skillVersionId], references: [id], onDelete: Cascade)
+
+  @@id([agentId, skillVersionId])
+  @@map("agent_skills")
+}
+
+model Tool {
+  id            String           @id @default(uuid()) @db.Uuid
+  companyId     String           @map("company_id") @db.Uuid
+  key           String
+  name          String
+  description   String           @default("")
+  inputSchema   Json             @map("input_schema")
+  outputSchema  Json             @map("output_schema")
+  risk          ToolRisk         @default(LOW)
+  approvalClass ApprovalClass    @default(NONE) @map("approval_class")
+  costPolicy    Json             @default("{}") @map("cost_policy")
+  adapter       String
+  sideEffect    TaskSideEffect   @default(NONE) @map("side_effect")
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  grants        AgentToolGrant[]
+
+  @@unique([companyId, key])
+  @@map("tools")
+}
+
+model AgentToolGrant {
+  id        String    @id @default(uuid()) @db.Uuid
+  companyId String    @map("company_id") @db.Uuid
+  agentId   String    @map("agent_id") @db.Uuid
+  toolId    String    @map("tool_id") @db.Uuid
+  scope     Json      @default("{}")
+  expiresAt DateTime? @map("expires_at") @db.Timestamptz(3)
+  grantedBy String    @map("granted_by")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  tool      Tool      @relation(fields: [toolId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, toolId])
+  @@map("agent_tool_grants")
+}
+
+model Task {
+  id                 String         @id @default(uuid()) @db.Uuid
+  companyId          String         @map("company_id") @db.Uuid
+  type               String
+  objective          String
+  assigneeAgentId    String?        @map("assignee_agent_id") @db.Uuid
+  assigneeRole       String?        @map("assignee_role")
+  state              TaskState      @default(CREATED)
+  priority           Int            @default(50)
+  parentId           String?        @map("parent_id") @db.Uuid
+  depth              Int            @default(1)
+  input              Json           @default("{}")
+  inputRefs          Json           @default("[]") @map("input_refs")
+  acceptanceCriteria Json           @default("[]") @map("acceptance_criteria")
+  outputSchema       String         @map("output_schema")
+  result             Json?
+  resultArtifactId   String?        @map("result_artifact_id") @db.Uuid
+  deadline           DateTime?      @db.Timestamptz(3)
+  attemptCount       Int            @default(0) @map("attempt_count")
+  maxAttempts        Int            @default(3) @map("max_attempts")
+  requiresApproval   Boolean        @default(false) @map("requires_approval")
+  sideEffect         TaskSideEffect @default(NONE) @map("side_effect")
+  idempotencyKey     String?        @map("idempotency_key")
+  /// Hash of the action payload; human approvals bind to it.
+  payloadHash        String         @map("payload_hash")
+  approvedPayloadHash String?       @map("approved_payload_hash")
+  errorCode          String?        @map("error_code")
+  errorMessage       String?        @map("error_message")
+  notBefore          DateTime?      @map("not_before") @db.Timestamptz(3)
+  scheduleId         String?        @map("schedule_id") @db.Uuid
+  createdByType      ActorType      @map("created_by_type")
+  createdById        String         @map("created_by_id")
+  version            Int            @default(0)
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  finishedAt         DateTime?      @map("finished_at") @db.Timestamptz(3)
+
+  attempts     TaskAttempt[]
+  dependencies TaskDependency[] @relation("TaskDeps")
+  dependents   TaskDependency[] @relation("TaskDependents")
+  humanTasks   HumanTask[]
+  artifacts    Artifact[]
+
+  @@unique([companyId, idempotencyKey])
+  @@index([companyId, state, priority, createdAt])
+  @@index([assigneeAgentId, state])
+  @@map("tasks")
+}
+
+model TaskDependency {
+  taskId          String @map("task_id") @db.Uuid
+  dependsOnTaskId String @map("depends_on_task_id") @db.Uuid
+  companyId       String @map("company_id") @db.Uuid
+  task            Task   @relation("TaskDeps", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOn       Task   @relation("TaskDependents", fields: [dependsOnTaskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, dependsOnTaskId])
+  @@index([dependsOnTaskId])
+  @@map("task_dependencies")
+}
+
+model TaskAttempt {
+  id               String        @id @default(uuid()) @db.Uuid
+  companyId        String        @map("company_id") @db.Uuid
+  taskId           String        @map("task_id") @db.Uuid
+  attemptNo        Int           @map("attempt_no")
+  agentId          String        @map("agent_id") @db.Uuid
+  agentVersionId   String?       @map("agent_version_id") @db.Uuid
+  runtimeProfileId String        @map("runtime_profile_id") @db.Uuid
+  status           AttemptStatus @default(RUNNING)
+  workerId         String        @map("worker_id")
+  startedAt        DateTime      @default(now()) @map("started_at") @db.Timestamptz(3)
+  endedAt          DateTime?     @map("ended_at") @db.Timestamptz(3)
+  leaseExpiresAt   DateTime      @map("lease_expires_at") @db.Timestamptz(3)
+  usage            Json?
+  toolCalls        Int           @default(0) @map("tool_calls")
+  exitCode         Int?          @map("exit_code")
+  errorCode        String?       @map("error_code")
+  errorMessage     String?       @map("error_message")
+  task             Task          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, attemptNo])
+  @@index([status, leaseExpiresAt])
+  @@index([agentId, status])
+  @@map("task_attempts")
+}
+
+model Artifact {
+  id         String   @id @default(uuid()) @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  taskId     String   @map("task_id") @db.Uuid
+  attemptId  String?  @map("attempt_id") @db.Uuid
+  mediaType  String   @map("media_type")
+  /// Inline structured output (Milestone A). Binary artifacts use object_key from Milestone B.
+  content    Json?
+  objectKey  String?  @map("object_key")
+  checksum   String
+  qaStatus   String   @default("NOT_REQUIRED") @map("qa_status")
+  provenance Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  task       Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@map("artifacts")
+}
+
+model HumanTask {
+  id                String          @id @default(uuid()) @db.Uuid
+  companyId         String          @map("company_id") @db.Uuid
+  taskId            String          @map("task_id") @db.Uuid
+  kind              HumanTaskKind
+  title             String
+  whyHuman          String          @map("why_human")
+  steps             Json            @default("[]")
+  evidenceRequired  Json            @default("[]") @map("evidence_required")
+  destinationUrl    String?         @map("destination_url")
+  risk              ToolRisk        @default(LOW)
+  estimatedMinutes  Int?            @map("estimated_minutes")
+  dueAt             DateTime?       @map("due_at") @db.Timestamptz(3)
+  status            HumanTaskStatus @default(OPEN)
+  /// For APPROVAL: the exact task payload hash being approved.
+  payloadHash       String?         @map("payload_hash")
+  approvalExpiresAt DateTime?       @map("approval_expires_at") @db.Timestamptz(3)
+  ownerResponse     Json?           @map("owner_response")
+  resolvedBy        String?         @map("resolved_by") @db.Uuid
+  resolvedAt        DateTime?       @map("resolved_at") @db.Timestamptz(3)
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  task              Task            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, status])
+  @@map("human_tasks")
+}
+
+model Budget {
+  id           String              @id @default(uuid()) @db.Uuid
+  companyId    String              @map("company_id") @db.Uuid
+  scopeType    BudgetScope         @map("scope_type")
+  scopeId      String?             @map("scope_id") @db.Uuid
+  capMinor     Int                 @map("cap_minor")
+  currency     String              @default("THB")
+  periodStart  DateTime            @map("period_start") @db.Timestamptz(3)
+  periodEnd    DateTime            @map("period_end") @db.Timestamptz(3)
+  status       BudgetStatus        @default(ACTIVE)
+  note         String              @default("")
+  approvedBy   String              @map("approved_by") @db.Uuid
+  lastWarnPct  Int                 @default(0) @map("last_warn_pct")
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  reservations BudgetReservation[]
+
+  @@index([companyId, status, scopeType])
+  @@map("budgets")
+}
+
+model BudgetReservation {
+  id          String            @id @default(uuid()) @db.Uuid
+  companyId   String            @map("company_id") @db.Uuid
+  budgetId    String            @map("budget_id") @db.Uuid
+  attemptId   String            @map("attempt_id") @db.Uuid
+  maxMinor    Int               @map("max_minor")
+  actualMinor Int?              @map("actual_minor")
+  status      ReservationStatus @default(ACTIVE)
+  expiresAt   DateTime          @map("expires_at") @db.Timestamptz(3)
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  settledAt   DateTime?         @map("settled_at") @db.Timestamptz(3)
+  budget      Budget            @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+
+  @@unique([budgetId, attemptId])
+  @@index([budgetId, status])
+  @@map("budget_reservations")
+}
+
+model UsageLog {
+  id            String   @id @default(uuid()) @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  attemptId     String?  @map("attempt_id") @db.Uuid
+  agentId       String?  @map("agent_id") @db.Uuid
+  provider      String
+  model         String
+  inputTokens   Int?     @map("input_tokens")
+  outputTokens  Int?     @map("output_tokens")
+  calls         Int      @default(0)
+  costMinor     Int?     @map("cost_minor")
+  estimateMinor Int?     @map("estimate_minor")
+  currency      String   @default("THB")
+  estimateFlag  Boolean  @default(false) @map("estimate_flag")
+  source        String
+  priceVersion  String?  @map("price_version")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([attemptId])
+  @@index([companyId, createdAt])
+  @@map("usage_logs")
+}
+
+/// Ledger is written from Milestone D (revenue/settlements). Schema fixed now.
+model LedgerEntry {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  eventId     String    @unique @map("event_id")
+  account     String
+  category    String
+  amountMinor Int       @map("amount_minor")
+  currency    String    @default("THB")
+  sourceRef   String    @map("source_ref")
+  settledAt   DateTime? @map("settled_at") @db.Timestamptz(3)
+  reversalOf  String?   @map("reversal_of") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([companyId, sourceRef])
+  @@map("ledger_entries")
+}
+
+model Schedule {
+  id            String        @id @default(uuid()) @db.Uuid
+  companyId     String        @map("company_id") @db.Uuid
+  name          String
+  cron          String
+  timezone      String        @default("Asia/Bangkok")
+  enabled       Boolean       @default(true)
+  catchupPolicy CatchupPolicy @default(SKIP) @map("catchup_policy")
+  taskTemplate  Json          @map("task_template")
+  nextRunAt     DateTime?     @map("next_run_at") @db.Timestamptz(3)
+  lastRunAt     DateTime?     @map("last_run_at") @db.Timestamptz(3)
+  createdBy     String        @map("created_by") @db.Uuid
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([enabled, nextRunAt])
+  @@map("schedules")
+}
+
+/// Domain events double as the transactional outbox (written in the same tx as state changes).
+model DomainEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @map("company_id") @db.Uuid
+  seq           Int
+  type          String
+  schemaVersion Int       @default(1) @map("schema_version")
+  aggregateType String    @map("aggregate_type")
+  aggregateId   String    @map("aggregate_id")
+  correlationId String    @map("correlation_id")
+  payload       Json
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  deliveredAt   DateTime? @map("delivered_at") @db.Timestamptz(3)
+  attempts      Int       @default(0)
+
+  @@unique([companyId, seq])
+  @@index([deliveredAt, createdAt])
+  @@map("domain_events")
+}
+
+/// Append-only (UPDATE/DELETE blocked by trigger in migration).
+model AuditLog {
+  id            String       @id @default(uuid()) @db.Uuid
+  companyId     String?      @map("company_id") @db.Uuid
+  actorType     ActorType    @map("actor_type")
+  actorId       String       @map("actor_id")
+  action        String
+  targetType    String       @map("target_type")
+  targetId      String?      @map("target_id")
+  outcome       AuditOutcome
+  correlationId String       @map("correlation_id")
+  redactedDiff  Json?        @map("redacted_diff")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([companyId, createdAt])
+  @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------- Milestone B: office, assets, files
+
+enum AssetKind {
+  FURNITURE
+  STRUCTURE
+  DECORATION_2D
+  DECORATION_3D
+  CHARACTER
+}
+
+/// Uploaded bytes live in file storage (content-addressed); this row is the validated metadata.
+model StoredFile {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  sha256       String
+  mime         String
+  byteSize     Int      @map("byte_size")
+  /// Pixel size for images; null for 3D models.
+  width        Int?
+  height       Int?
+  hasAlpha     Boolean  @default(false) @map("has_alpha")
+  storageKey   String   @map("storage_key")
+  originalName String   @default("") @map("original_name")
+  createdBy    String   @map("created_by")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([companyId, sha256])
+  @@map("stored_files")
+}
+
+model Asset {
+  id               String    @id @default(uuid()) @db.Uuid
+  companyId        String    @map("company_id") @db.Uuid
+  /// Stable per-company key, e.g. "desk.research".
+  key              String
+  kind             AssetKind
+  name             String
+  builtin          Boolean   @default(false)
+  currentVersionId String?   @map("current_version_id") @db.Uuid
+  archivedAt       DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  versions AssetVersion[]
+
+  @@unique([companyId, key])
+  @@index([companyId, kind])
+  @@map("assets")
+}
+
+/// Immutable once written (trigger): layouts and agents pin a version.
+model AssetVersion {
+  id        String   @id @default(uuid()) @db.Uuid
+  assetId   String   @map("asset_id") @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  version   Int
+  spec      Json
+  license   Json
+  fileId    String?  @map("file_id") @db.Uuid
+  createdBy String   @map("created_by")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  asset  Asset   @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  agents Agent[]
+
+  @@unique([assetId, version])
+  @@index([companyId])
+  @@map("asset_versions")
+}
+
+model OfficeLayout {
+  id                  String   @id @default(uuid()) @db.Uuid
+  companyId           String   @map("company_id") @db.Uuid
+  name                String
+  /// Highest published revision number; optimistic concurrency token for publishing.
+  revision            Int      @default(0)
+  publishedRevisionId String?  @map("published_revision_id") @db.Uuid
+  /// Build-mode draft: may be invalid; only validated drafts publish.
+  draft               Json?
+  draftBaseRevision   Int?      @map("draft_base_revision")
+  draftUpdatedAt      DateTime? @map("draft_updated_at") @db.Timestamptz(3)
+  draftUpdatedBy      String?   @map("draft_updated_by")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  revisions LayoutRevision[]
+
+  @@index([companyId])
+  @@map("office_layouts")
+}
+
+/// Immutable published snapshot of a layout (trigger).
+model LayoutRevision {
+  id        String   @id @default(uuid()) @db.Uuid
+  layoutId  String   @map("layout_id") @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  revision  Int
+  data      Json
+  note      String   @default("")
+  createdBy String   @map("created_by")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  layout OfficeLayout @relation(fields: [layoutId], references: [id], onDelete: Cascade)
+
+  @@unique([layoutId, revision])
+  @@map("layout_revisions")
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@aicos/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file=../../.env --import tsx --watch src/main.ts",
+    "start": "node --env-file-if-exists=../../.env --import tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@aicos/contracts": "workspace:*",
+    "@aicos/db": "workspace:*",
+    "@aicos/engine": "workspace:*",
+    "bullmq": "5.81.6",
+    "ioredis": "5.11.1"
+  }
+}

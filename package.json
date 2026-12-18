@@ -1,0 +1,43 @@
+{
+  "name": "ai-company-os",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "services:up": "bash infra/local/services.sh up",
+    "services:down": "bash infra/local/services.sh down",
+    "services:status": "bash infra/local/services.sh status",
+    "db:generate": "pnpm --filter @aicos/db generate",
+    "db:migrate": "pnpm --filter @aicos/db migrate:deploy",
+    "db:migrate:dev": "pnpm --filter @aicos/db migrate:dev",
+    "db:seed": "pnpm --filter @aicos/engine seed",
+    "dev": "node infra/local/dev.mjs",
+    "typecheck": "pnpm -r typecheck && tsc -p tests/tsconfig.json",
+    "lint": "pnpm -r lint",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "build": "pnpm --filter @aicos/web build",
+    "db:reset": "pnpm --filter @aicos/engine seed -- --reset"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "prisma",
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "@nestjs/core",
+      "sharp"
+    ]
+  }
+}

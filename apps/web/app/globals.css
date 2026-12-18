@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+/*
+ * Proposed, editable art tokens (spec §10.1). Every colour is light-dark(light, dark): the theme only
+ * switches `color-scheme`, so components use tokens and never name a theme. See ADR-0009.
+ */
+@theme {
+  --color-cream: light-dark(#ead5ae, #2b2129);
+  --color-paper: light-dark(#fff8ec, #332832);
+  --color-sand: light-dark(#f6ebd5, #1c161b);
+  --color-field: light-dark(#ffffff, #241b23);
+  --color-ink: light-dark(#3f303e, #f1e4d2);
+  --color-line: light-dark(#3f303e, #6b5865);
+  --color-shadow: light-dark(#3f303e, #0e0a0d);
+  --color-teal: #487f76;
+  --color-coral: light-dark(#bd746c, #a85b53);
+  --color-alert: light-dark(#9c4a42, #f0a097);
+  --color-glow: light-dark(#ffe3ae, #6b4f1f);
+  --color-warn: light-dark(#f2c46b, #80570f);
+  --color-focus: light-dark(#487f76, #7fc4b6);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans Thai", "Leelawadee UI", "Thonburi", sans-serif;
+}
+
+html { color-scheme: light dark; }
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+
+html, body { background: var(--color-sand); color: var(--color-ink); accent-color: var(--color-teal); }
+.card { background: var(--color-paper); border: 2px solid var(--color-line); border-radius: 14px; box-shadow: 3px 3px 0 var(--color-shadow); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; border: 2px solid var(--color-line); border-radius: 10px; padding: 0.3rem 0.8rem; font-weight: 600; font-size: 0.875rem; background: var(--color-paper); box-shadow: 2px 2px 0 var(--color-shadow); }
+.btn:hover:not(:disabled) { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--color-shadow); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-icon { padding: 0.3rem; }
+.btn-small { padding: 0.15rem 0.45rem; font-size: 0.75rem; }
+.btn[aria-pressed="true"] { background: var(--color-glow); }
+.btn-primary { background: var(--color-teal); color: white; }
+.btn-danger { background: var(--color-coral); color: white; }
+.input { border: 2px solid var(--color-line); border-radius: 8px; padding: 0.3rem 0.5rem; background: var(--color-field); font-size: 0.875rem; width: 100%; }
+.label { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.75; }
+table.grid-table { width: 100%; font-size: 0.875rem; border-collapse: collapse; }
+table.grid-table th { text-align: left; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.7; padding: 0.4rem 0.5rem; border-bottom: 2px solid var(--color-line); }
+table.grid-table td { padding: 0.45rem 0.5rem; border-bottom: 1px dashed color-mix(in srgb, var(--color-ink) 25%, transparent); vertical-align: top; }
+:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Thai stacks vowels and tone marks above and below the line: no letter-spacing, taller small lines. */
+html[lang="th"] :is(.label, table.grid-table th, .tracking-wide, .tracking-widest) { letter-spacing: 0; }
+html[lang="th"] :is(.label, table.grid-table th) { font-size: 0.78rem; }
+html[lang="th"] :is(.leading-tight, .leading-4) { line-height: 1.5; }
+
+/* Live office stage: warm backdrop behind the transparent WebGL canvas + soft vignette (decorative). */
+.office-stage { background: radial-gradient(ellipse at 55% 40%, #6b4f4a 0%, #3a2b33 70%, #2a1f27 100%); }
+.office-vignette { background: radial-gradient(ellipse at center, transparent 55%, rgba(30, 20, 26, 0.45) 100%); }

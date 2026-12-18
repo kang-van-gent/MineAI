@@ -1,0 +1,65 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: aicos, POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: aicos_test }
+        ports: ["54329:5432"]
+        options: --health-cmd "pg_isready -U aicos" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["63799:6379"]
+    env:
+      DATABASE_URL: postgresql://aicos@127.0.0.1:54329/aicos_test
+      TEST_DATABASE_URL: postgresql://aicos@127.0.0.1:54329/aicos_test
+      REDIS_URL: redis://127.0.0.1:63799
+      RUNTIME_MODE: mock
+      PAID_RUNTIME_ENABLED: "false"
+      EXTERNAL_PUBLISH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  e2e:
+    # Browser end-to-end tests against a disposable stack (tests/e2e/stack.mjs): *_e2e database,
+    # Redis DB 1, mock runtime only. No secrets, no paid providers, no external publishing.
+    runs-on: ubuntu-latest
+    needs: test
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: aicos, POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: aicos_e2e }
+        ports: ["54329:5432"]
+        options: --health-cmd "pg_isready -U aicos" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["63799:6379"]
+    env:
+      CI: "true"
+      E2E_DATABASE_URL: postgresql://aicos@127.0.0.1:54329/aicos_e2e
+      E2E_REDIS_URL: redis://127.0.0.1:63799/1
+      SESSION_SECRET: ci-e2e-only-not-a-secret-0123456789abcdef0123
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: playwright-report, path: "playwright-report\ntest-results", retention-days: 7 }

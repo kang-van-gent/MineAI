@@ -1,0 +1,24 @@
+# Alternative to infra/local/services.sh for machines with Docker.
+# Ports match .env.example so either option works without config changes.
+name: aicos
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: aicos
+      POSTGRES_HOST_AUTH_METHOD: trust # DEV ONLY; never use trust auth in production
+      POSTGRES_DB: aicos_dev
+    ports: ["127.0.0.1:54329:5432"]
+    volumes: ["pg:/var/lib/postgresql/data", "./init-test-db.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "aicos"], interval: 5s, retries: 10 }
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory-policy", "noeviction"]
+    ports: ["127.0.0.1:63799:6379"]
+  minio: # used from Milestone B (asset storage); harmless in A
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment: { MINIO_ROOT_USER: aicos-dev, MINIO_ROOT_PASSWORD: aicos-dev-password }
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: ["minio:/data"]
+volumes: { pg: {}, minio: {} }

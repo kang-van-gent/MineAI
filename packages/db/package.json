@@ -1,0 +1,25 @@
+{
+  "name": "@aicos/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "node --env-file-if-exists=../../.env ./node_modules/prisma/build/index.js generate",
+    "migrate:deploy": "node --env-file-if-exists=../../.env ./node_modules/prisma/build/index.js migrate deploy",
+    "migrate:dev": "node --env-file-if-exists=../../.env ./node_modules/prisma/build/index.js migrate dev",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "tsc -p tsconfig.json",
+    "migrate:status": "node --env-file-if-exists=../../.env ./node_modules/prisma/build/index.js migrate status"
+  },
+  "dependencies": {
+    "@aicos/contracts": "workspace:*",
+    "@aicos/company-core": "workspace:*",
+    "@prisma/client": "6.19.3"
+  },
+  "devDependencies": {
+    "prisma": "6.19.3"
+  }
+}

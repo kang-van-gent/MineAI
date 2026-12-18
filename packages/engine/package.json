@@ -1,0 +1,23 @@
+{
+  "name": "@aicos/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "seed": "node --env-file=../../.env --import tsx src/seed.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@aicos/company-core": "workspace:*",
+    "@aicos/contracts": "workspace:*",
+    "@aicos/db": "workspace:*",
+    "@aicos/runtime": "workspace:*",
+    "ajv": "^8.20.0",
+    "cron-parser": "4.9.0",
+    "zod": "^3.25.76"
+  }
+}
